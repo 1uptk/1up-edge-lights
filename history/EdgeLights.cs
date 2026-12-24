@@ -1,0 +1,308 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+class Edge:Form {
+ [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+ [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h,int id,uint mod,uint key);
+ protected override CreateParams CreateParams {get{var p=base.CreateParams;p.ExStyle|=0x80020|0x8000000;return p;}}
+
+ Bitmap map=new Bitmap(320,320);
+ Rectangle area;
+ struct Marker {public double angle,range;}
+ List<Marker> angles=new List<Marker>();
+ bool bars;
+ static double Brightness(double r){return .32+.68*Math.Min(1,Math.Max(0,(141-r)/118));}
+Color color=Color.FromArgb(0,240,255);
+ public Color tint {get{return color;}set{color=value;}}
+ int gain=100,factor=100;
+ public int power {get{return gain;}set{gain=value;}}
+ public int scale {get{return factor;}set{factor=value;}}
+ public bool paused;
+ public bool Bars {get{return bars;}set{bars=value;}}
+ public void Changed(){lastWidth=-1;}
+ public IntPtr manual;
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out Rectangle rect);
+ [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h,ref Point p);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,System.Text.StringBuilder title,int count);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+ [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h,uint mode);
+ protected override bool ShowWithoutActivation{get{return true;}}
+ public Edge(){
+ FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
+ ShowInTaskbar=false;TopMost=true;
+ }
+ static readonly int ownPid=System.Diagnostics.Process.GetCurrentProcess().Id;
+ public bool Eligible(IntPtr h,bool bind){
+ if(h==IntPtr.Zero)return false;
+ uint pid;GetWindowThreadProcessId(h,out pid);
+ if(pid==ownPid)return false;
+ if(bind)manual=h;
+ if(manual!=IntPtr.Zero&&!IsWindow(manual))manual=IntPtr.Zero;
+ if(manual!=IntPtr.Zero)return h==manual;
+ var title=new System.Text.StringBuilder(256);GetWindowText(h,title,256);
+ string name=title.ToString().Trim().ToUpperInvariant();
+ return name=="REMATCH"||name.StartsWith("REMATCH (")||name.StartsWith("REMATCH  ")||name.StartsWith("REMATCH 64")||name.StartsWith("REMATCH-WIN64")||name.StartsWith("REMATCH - DIRECTX");
+ }
+ long last,next;
+ bool drawn;
+ public string StopView(string status){
+ if(Visible)Hide();tracks.Clear();absent=6;next=0;drawn=false;return status;
+ }
+ public string TickFrame(long now){
+ if(paused)return StopView("Paused");
+ var win=GetForegroundWindow();
+ if(!Eligible(win,false))return StopView(manual==IntPtr.Zero?"Waiting for REMATCH to be in focus":"Waiting for selected window");
+ Rectangle rect;Point pt=Point.Empty;
+ if(!GetClientRect(win,out rect)||!ClientToScreen(win,ref pt)||rect.Height<360||rect.Width<rect.Height)return StopView("Waiting for game window");
+ rect.Location=pt;
+ if(rect!=Bounds){
+ StopView("");Bounds=rect;
+ if(canvas!=null){canvas.Dispose();canvas=null;}Changed();
+ area=Crop(rect.Width,rect.Height);area.Offset(pt);}
+ if(now>=next){
+ next=now+66;angles.Clear();
+ try{
+ using(var b=new Bitmap(area.Width,area.Height)){
+ using(var g=Graphics.FromImage(b))g.CopyFromScreen(area.Location,Point.Empty,b.Size);
+ Read(b,new Rectangle(Point.Empty,b.Size),false);}
+ }catch(ExternalException){return StopView("Capture unavailable");}
+ UpdateTracks();}
+ Glide(Math.Min(.05,(now-last)*.001));last=now;
+ bool active=tracks.Exists(t=>t.active);
+ if(active||drawn){
+ if(!Visible){Show();SetWindowDisplayAffinity(Handle,17);}
+ Present();}
+ drawn=active;
+ return active?"Tracking teammates":"Looking for minimap markers";
+ }
+ public void Preview(Graphics g,int width){
+ using(var light=MakeLight(520)){
+ for(int i=0;i<2;i++){
+ using(var a=new System.Drawing.Imaging.ImageAttributes()){
+ var m=new System.Drawing.Imaging.ColorMatrix();m.Matrix33=(float)((i==0?1:.32)*power/100);
+ a.SetColorMatrix(m);
+ g.DrawImage(light,new Rectangle(width*(1+i*2)/4-light.Width/2,0,light.Width,light.Height),0,0,light.Width,light.Height,GraphicsUnit.Pixel,a);
+ }}}
+ }
+ Bitmap MakeLight(int height){
+ int radius=Math.Max(8,(bars?height/10:height/5)*scale/100);
+ int depth=Math.Max(4,(bars?height/55:height/10)*scale/100);
+ var img=new Bitmap(2*radius,depth);
+ if(bars){using(var g=Graphics.FromImage(img))g.Clear(tint);return img;}
+ for(int y=0;y<depth;y++)for(int x=0;x<2*radius;x++){
+ double u=(x-radius)/(double)radius,v=y/(double)depth;
+ double a=Math.Pow(Math.Max(0,1-u*u),3)*(.72*Math.Exp(-5*v*v)+.28*Math.Exp(-110*v*v))*(1-v*v);
+ img.SetPixel(x,y,Color.FromArgb((int)(248*a),tint));}
+ return img;
+ }
+
+ static Rectangle Crop(int w,int h){int s=(int)Math.Round(h*320.0/720);return new Rectangle(w-(int)Math.Round(h*335.0/720),h-(int)Math.Round(h*335.0/720),s,s);}
+ int[,] lum=new int[320,320];
+ int Sample(double a,int r){return lum[160+(int)Math.Round(r*Math.Cos(a)),160+(int)Math.Round(r*Math.Sin(a))];}
+ void Read(Bitmap b,Rectangle rect,bool debug){
+ using(var g=Graphics.FromImage(map))g.DrawImage(b,new Rectangle(0,0,320,320),rect,GraphicsUnit.Pixel);
+ bool[,] white=new bool[320,320];
+ int center=0;
+ for(int y=0;y<320;y++)for(int x=0;x<320;x++){
+ Color c=map.GetPixel(x,y);lum[x,y]=(c.R+c.G+c.B*2)/4;
+ if(c.B>148 && c.G>155 && c.R>155 && Math.Max(c.R,Math.Max(c.G,c.B))-Math.Min(c.R,Math.Min(c.G,c.B))<40){
+ white[x,y]=true;if(Math.Abs(x-160)<12&&Math.Abs(y-160)<12)center++;}
+ }
+ double deg=Math.PI/180;
+ int[] edge=new int[360];
+ for(int i=0;i<360;i++)for(int r=24;r<132;r+=2){
+ int d=Sample((i+3)*deg,r)-Sample((i-3)*deg,r);
+ edge[i]+=Math.Max(-14,Math.Min(14,d));}
+ int best=0;double heading=0;
+ for(int i=0;i<360;i++)for(int w=70;w<=90;w++){
+ int a=edge[i],z=-edge[(i+w)%360],score=a+z+Math.Min(a,z)-Math.Abs(w-80)*8;
+ if(a>185&&z>185&&score>best){best=score;heading=i+w*.5;}}
+ if(debug)Console.WriteLine("center {0} cone {1} score {2}",center,heading,best);
+ if(center<35||center>260||best<1050)return;
+ camera=heading*deg;var q=new List<Point>();
+ for(int y=1;y<319;y++)for(int x=1;x<319;x++)if(white[x,y]){
+ q.Clear();q.Add(new Point(x,y)); white[x,y]=false;
+ int sx=0,sy=0,l=x,t=y,h=y,u=x;
+ for(int n=0;n<q.Count;n++){
+ Point p=q[n];sx+=p.X;sy+=p.Y;l=Math.Min(l,p.X);u=Math.Max(u,p.X);t=Math.Min(t,p.Y);h=Math.Max(h,p.Y);
+ for(int j=Math.Max(0,p.Y-1);j<=Math.Min(319,p.Y+1);j++)for(int k=Math.Max(0,p.X-1);k<=Math.Min(319,p.X+1);k++)
+ if(white[k,j]){white[k,j]=false;q.Add(new Point(k,j));}}
+ if(q.Count<45||q.Count>185||u-l>19||h-t>19||u-l<4||h-t<4)continue;
+ double dx=(double)sx/q.Count-160,dy=(double)sy/q.Count-160,r=Math.Sqrt(dx*dx+dy*dy);
+ if(r<17||r>157)continue;
+ int yellow=0;
+ for(int i=0;i<24;i++){Color c=map.GetPixel(Math.Max(0,Math.Min(319,(int)(160+dx+10*Math.Cos(i*Math.PI/12)))),Math.Max(0,Math.Min(319,(int)(160+dy+10*Math.Sin(i*Math.PI/12)))));if(c.R>180&&c.G>150&&c.B<120)yellow++;}
+ if(debug)Console.WriteLine("{0:F0},{1:F0} area {2} yellow {3}",dx,dy,q.Count,yellow);
+ if(yellow<4)angles.Add(new Marker{angle=Math.Atan2(dy,dx),range=r});
+ }
+ }
+ class Track {public double pos,display,strength,range,level; public int hits,miss; public bool active;}
+ List<Track> tracks=new List<Track>();
+ double camera=double.NaN,target,previous=double.NaN;
+ int absent;
+ static double Wrap(double a){return Math.Atan2(Math.Sin(a),Math.Cos(a));}
+ void UpdateTracks(){
+ if(double.IsNaN(camera)){absent++;previous=double.NaN;}
+ else{
+ if(absent>=4||double.IsNaN(previous)&&tracks.Count==0)target=camera;
+ if(Math.Abs(Wrap(camera-target))<.62||(!double.IsNaN(previous)&&Math.Abs(Wrap(camera-previous))<.36))target+=Wrap(camera-target);
+ previous=camera;absent=0;
+ }
+ camera=double.NaN;
+ foreach(var t in tracks)t.miss++;
+ while(angles.Count>0){
+ Track found=null;double best=.29;int index=-1;
+ foreach(var t in tracks)if(t.miss>0)
+ for(int i=0;i<angles.Count;i++){double diff=Math.Abs(Wrap(angles[i].angle-t.pos));if(diff<best){found=t;best=diff;index=i;}}
+ if(found==null)break;
+ found.pos+=Wrap(angles[index].angle-found.pos)*.72;found.range=angles[index].range;found.miss=0;found.hits++;angles.RemoveAt(index);
+ }
+ tracks.RemoveAll(t=>!t.active&&t.miss>0);
+ foreach(var a in angles)tracks.Add(new Track{pos=a.angle,hits=1,range=a.range,level=Brightness(a.range)});
+ foreach(var t in tracks)if(!t.active&&t.hits>=4&&tracks.FindAll(k=>k.active&&k.miss<4).Count<4){
+ t.active=true;t.display=t.pos-target;}
+ }
+ void Glide(double dt){
+ foreach(var t in tracks)if(t.active){
+ double diff=Wrap(t.pos-target-t.display);
+ t.display+=Math.Sign(diff)*Math.Min(Math.Abs(diff)*(1-Math.Exp(-dt*12)),dt*5.5);
+ t.level+=(Brightness(t.range)-t.level)*(1-Math.Exp(-dt*9));t.strength=Math.Max(0,Math.Min(1,t.strength+dt*(t.miss>=4||absent>=3?-6:8)));
+ }
+ tracks.RemoveAll(t=>t.active&&t.strength<=0&&t.miss>0);
+ }
+ Bitmap halo,canvas;
+ int lastWidth;
+ Bitmap Light(){if(halo!=null&&lastWidth==Height)return halo;if(halo!=null)halo.Dispose();lastWidth=Height;halo=MakeLight(Height);return halo;}
+  protected override void OnPaint(PaintEventArgs e){
+ int w=Width,h=Height,p=2*(w+h);
+ var g=e.Graphics;
+ foreach(var t in tracks)if(t.active&&t.strength>0){
+ double x=Math.Sin(t.display),y=-Math.Cos(t.display);
+ double d=Math.Min(w/(2*Math.Abs(x)),h/(2*Math.Abs(y)));
+ double cx=w*.5+x*d,cy=h*.5+y*d;
+ double s=cy<.01?cx:cx>w-.01?w+cy:cy>h-.01?2*w+h-cx:p-cy;
+ Bitmap light=Light();
+ using(var attr=new System.Drawing.Imaging.ImageAttributes()){
+ var matrix=new System.Drawing.Imaging.ColorMatrix();matrix.Matrix33=(float)(t.strength*t.level*power/100.0);
+ attr.SetColorMatrix(matrix);
+ int offset=0;
+ for(int side=0;side<4;side++){
+ int length=side%2==0?w:h;
+ double center=s-offset;
+ if(center>p*.5)center-=p;if(center< -p*.5)center+=p;
+ if(center>=-light.Width/2&&center<=length+light.Width/2){
+ var state=g.Save();
+ g.TranslateTransform(side==1||side==2?w:0,side>=2?h:0);
+ g.RotateTransform(side*90);
+ g.DrawImage(light,new Rectangle((int)Math.Round(center)-light.Width/2,0,light.Width,light.Height),0,0,light.Width,light.Height,GraphicsUnit.Pixel,attr);
+ g.Restore(state);}
+ offset+=length;
+ }}}}
+ [DllImport("user32.dll")]static extern bool UpdateLayeredWindow(IntPtr win,IntPtr dst,ref Point pos,ref Size size,IntPtr src,ref Point origin,uint key,ref int blend,uint flags);
+ [DllImport("gdi32.dll")]static extern IntPtr CreateCompatibleDC(IntPtr dc);
+ [DllImport("gdi32.dll")]static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+ [DllImport("gdi32.dll")]static extern bool DeleteObject(IntPtr obj);
+ [DllImport("gdi32.dll")]static extern bool DeleteDC(IntPtr dc);
+ void Present(){
+ if(canvas==null)canvas=new Bitmap(Width,Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+ using(var g=Graphics.FromImage(canvas)){g.Clear(Color.Transparent);OnPaint(new PaintEventArgs(g,ClientRectangle));}
+ IntPtr dc=CreateCompatibleDC(IntPtr.Zero),bmp=canvas.GetHbitmap(Color.FromArgb(0)),old=SelectObject(dc,bmp);
+ Point pos=Location,origin=Point.Empty;Size size=Size;int blend=0x01ff0000;
+ UpdateLayeredWindow(Handle,IntPtr.Zero,ref pos,ref size,dc,ref origin,0,ref blend,2);
+ SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);
+ }
+}
+class Settings:Form{
+ Edge edge=new Edge();
+ Color bg=Color.FromArgb(17,23,35),ink=Color.FromArgb(238,244,252),muted=Color.FromArgb(179,195,216),accent=Color.FromArgb(100,233,219);
+ Panel stage=new Panel(),preview=new Panel();
+ Button glow,bar,custom,pause;
+ Label status,bright,size,note;
+ TrackBar light,span;
+ Timer tick=new Timer(),save=new Timer();
+ string path=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EdgeLights","settings.txt");
+ bool ready;
+ T Add<T>(T c,int x,int y,int w,int h) where T:Control{c.SetBounds(x,y,w,h);stage.Controls.Add(c);return c;}
+ Label TextAt(string s,int x,int y,int w,int h,int px,Color color){
+ return Add(new Label{Text=s,ForeColor=color,TextAlign=ContentAlignment.MiddleLeft,Font=new Font("Segoe UI",px,px>=19?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel)},x,y,w,h);}
+ Button Btn(string s,int x,int y,int w,int h,EventHandler fn){
+ var b=Add(new Button{Text=s,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(42,54,73),ForeColor=ink,Cursor=Cursors.Hand,UseVisualStyleBackColor=false},x,y,w,h);
+ b.FlatAppearance.BorderSize=0;b.Click+=fn;return b;}
+ TrackBar Slider(int y,int min,int max,int value){
+ var t=Add(new TrackBar{Minimum=min,Maximum=max,Value=value,TickStyle=TickStyle.None,LargeChange=10,SmallChange=5,AutoSize=false,AccessibleName=y<500?"Brightness":"Size"},24,y,478,36);
+ t.ValueChanged+=delegate{RefreshView();};return t;}
+ void LoadPrefs(){
+ try{var v=System.IO.File.ReadAllLines(path);int c=int.Parse(v[0]),p=int.Parse(v[1]),s=int.Parse(v[2]);bool b=bool.Parse(v[3]);
+ if(p<5||p>100||s<50||s>180)return;
+ edge.tint=Color.FromArgb(255,Color.FromArgb(c));edge.power=p;edge.scale=s;edge.Bars=b;}catch(Exception){}}
+ void SavePrefs(){
+ save.Stop();
+ try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
+ System.IO.File.WriteAllLines(path,new[]{edge.tint.ToArgb().ToString(),edge.power.ToString(),edge.scale.ToString(),edge.Bars.ToString()});}
+ catch(Exception){note.Text="Could not save settings. Changes apply this session.";}}
+ void RefreshView(){
+ edge.power=light.Value;edge.scale=span.Value;edge.Changed();
+ bright.Text=edge.power+"%";size.Text=edge.scale+"%";
+ glow.BackColor=bar.BackColor=Color.FromArgb(42,54,73);glow.ForeColor=bar.ForeColor=ink;
+ var chosen=edge.Bars?bar:glow;chosen.BackColor=accent;chosen.ForeColor=bg;
+ custom.Text="Custom   #"+(edge.tint.ToArgb()&0xffffff).ToString("X6");
+ custom.BackColor=edge.tint;custom.ForeColor=edge.tint.R*.299+edge.tint.G*.587+edge.tint.B*.114>140?Color.Black:Color.White;
+ pause.Text=edge.paused?"Resume":"Pause";
+ preview.Invalidate();if(ready){save.Stop();save.Start();}}
+ void Toggle(){edge.Bars=!edge.Bars;RefreshView();}
+ void Pause(){edge.paused=!edge.paused;RefreshView();}
+ protected override void WndProc(ref Message m){
+ if(m.Msg==0x312){switch(m.WParam.ToInt32()){
+ case 1:Close();return;case 2:Pause();break;case 3:span.Value=span.Value>100?100:150;break;case 4:Toggle();break;
+ case 5:edge.Eligible(Edge.GetForegroundWindow(),true);break;}}
+ base.WndProc(ref m);}
+ public Settings(bool test){
+ Text="Edge Lights";BackColor=bg;Font=new Font("Segoe UI",17,FontStyle.Regular,GraphicsUnit.Pixel);
+ AutoScaleMode=AutoScaleMode.None;StartPosition=FormStartPosition.CenterScreen;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedSingle;
+ AutoScroll=true;int h=Math.Min(708,Screen.PrimaryScreen.WorkingArea.Height-65);
+ ClientSize=new Size(h<708?550:528,h);Controls.Add(stage);stage.Size=new Size(528,708);
+ if(!test)LoadPrefs();
+ TextAt("Edge Lights",28,12,350,43,30,ink);
+ status=TextAt("Waiting for REMATCH to be in focus",30,56,470,26,17,accent);
+ preview=Add(new Panel{BackColor=Color.FromArgb(30,42,60)},28,96,472,101);
+ preview.Paint+=delegate(object o,PaintEventArgs e){edge.Preview(e.Graphics,preview.Width);
+ using(var brush=new SolidBrush(ink)){e.Graphics.DrawString("Near",Font,brush,98,66);e.Graphics.DrawString("Far",Font,brush,340,66);}};
+ TextAt("Light style",28,207,300,30,19,ink);
+ glow=Btn("Soft glow",28,244,230,44,delegate{edge.Bars=false;RefreshView();});
+ bar=Btn("Full bar",270,244,230,44,delegate{edge.Bars=true;RefreshView();});
+ TextAt("Color",28,299,200,30,19,ink);
+ Color[] colors={Color.FromArgb(0,240,255),Color.FromArgb(112,255,108),Color.Gold,Color.FromArgb(255,113,184),Color.White};
+ for(int i=0;i<5;i++){Color c=colors[i];var b=Btn("",28+i*56,336,46,42,delegate{edge.tint=c;RefreshView();});b.BackColor=c;b.AccessibleName=new[]{"Cyan","Green","Yellow","Pink","White"}[i];}
+ custom=Btn("Custom",312,336,188,42,delegate{using(var d=new ColorDialog{FullOpen=true,Color=edge.tint})if(d.ShowDialog(this)==DialogResult.OK){edge.tint=d.Color;RefreshView();}});
+ TextAt("Brightness",28,391,300,30,19,ink);bright=TextAt("",427,391,73,30,18,accent);bright.TextAlign=ContentAlignment.MiddleRight;
+ light=Slider(427,5,100,edge.power);
+ TextAt("Size",28,466,300,30,19,ink);size=TextAt("",427,466,73,30,18,accent);size.TextAlign=ContentAlignment.MiddleRight;
+ span=Slider(502,50,180,edge.scale);
+ TextAt("Focus REMATCH to start. Use borderless or windowed mode.",28,539,480,27,15,muted);
+ note=TextAt("If undetected, press Ctrl + Alt + R in the game to select it.",28,565,480,27,15,muted);
+ TextAt("Ctrl + Alt + B   Style       P   Pause       W   Size       Q   Quit",28,591,480,27,15,muted);
+ pause=Btn("Pause",28,638,112,46,delegate{Pause();});
+ Btn("Auto detect",150,638,142,46,delegate{edge.manual=IntPtr.Zero;});
+ var start=Btn("Minimize to play",302,638,198,46,delegate{WindowState=FormWindowState.Minimized;});start.BackColor=accent;start.ForeColor=bg;
+ RefreshView();if(test)return;
+ ready=true;save.Interval=350;save.Tick+=delegate{SavePrefs();};
+ Shown+=delegate{
+ string missing="";string keys="QPWBR";for(int i=0;i<5;i++)if(!RegisterHotKey(Handle,i+1,0x4003,keys[i]))missing+=" "+keys[i];
+ if(missing!="")note.Text="Unavailable Ctrl + Alt shortcuts  "+missing;
+ var clock=System.Diagnostics.Stopwatch.StartNew();tick.Interval=16;
+ tick.Tick+=delegate{try{string s=edge.TickFrame(clock.ElapsedMilliseconds);if(status.Text!=s){status.Text=s;Text="Edge Lights  -  "+s;}tick.Interval=s.StartsWith("Waiting")||s=="Paused"?200:16;}
+ catch(Exception){status.Text=edge.StopView("Capture interrupted. Check the game window.");}};tick.Start();};
+ FormClosed+=delegate{tick.Stop();SavePrefs();edge.Dispose();};}
+ [DllImport("user32.dll")]static extern bool RegisterHotKey(IntPtr h,int id,uint mod,uint key);
+ [DllImport("user32.dll")]static extern bool SetProcessDPIAware();
+ [STAThread]static void Main(){SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+ bool first;using(var mutex=new System.Threading.Mutex(true,"Local\\EdgeLights_Rematch",out first)){
+ if(!first){MessageBox.Show("Edge Lights is already open. Select it on the taskbar.");return;}
+ Application.Run(new Settings(false));}}
+}
+

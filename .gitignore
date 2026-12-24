@@ -1,0 +1,15 @@
+/rebuilt/
+*.raw
+*.mp4
+*.mov
+*.jpg
+*.pdb
+*.user
+*.exe
+!/release/1upEdgeLights.exe
+settings.txt
+playprefs.txt
+.vs/
+.vscode/
+__pycache__/
+Thumbs.db

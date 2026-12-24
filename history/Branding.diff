@@ -1,0 +1,96 @@
+diff --git a/history/EdgeLightsPlay.cs b/src/1upEdgeLights.cs
+index f13e126..66c235d 100644
+--- a/history/EdgeLightsPlay.cs
++++ b/src/1upEdgeLights.cs
+@@ -15,7 +15,7 @@ class Edge:Form {
+  List<Marker> angles=new List<Marker>();
+  bool bars;
+  static double Brightness(double r){return .48+.52*Math.Min(1,Math.Max(0,(150-r)/137));}
+-Color color=Color.FromArgb(0,240,255);
++Color color=Color.FromArgb(156,255,49);
+  public Color tint {get{return color;}set{color=value;}}
+  int gain=100,factor=100;
+  public int power {get{return gain;}set{gain=value;}}
+@@ -615,7 +615,7 @@ class Picker:Form{
+ 
+ class Settings:Form{
+  Edge edge=new Edge();
+- Color bg=Color.FromArgb(17,23,35),ink=Color.FromArgb(238,244,252),muted=Color.FromArgb(179,195,216),accent=Color.FromArgb(100,233,219);
++ Color bg=Color.FromArgb(10,13,11),ink=Color.FromArgb(247,250,245),muted=Color.FromArgb(183,196,184),accent=Color.FromArgb(156,255,49);
+  Panel stage=new Panel(),preview=new Panel();
+  Button glow,bar,custom,pause,ballButton;
+  CheckBox rotate;
+@@ -637,7 +637,7 @@ class Settings:Form{
+  Label TextAt(string s,int x,int y,int w,int h,int px,Color color){
+  return Add(new Label{Text=s,ForeColor=color,TextAlign=ContentAlignment.MiddleLeft,Font=new Font("Segoe UI",px,px>=19?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel)},x,y,w,h);}
+  Button Btn(string s,int x,int y,int w,int h,EventHandler fn){
+- var b=Add(new Button{Text=s,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(42,54,73),ForeColor=ink,Cursor=Cursors.Hand,UseVisualStyleBackColor=false},x,y,w,h);
++ var b=Add(new Button{Text=s,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(38,46,40),ForeColor=ink,Cursor=Cursors.Hand,UseVisualStyleBackColor=false},x,y,w,h);
+  b.FlatAppearance.BorderSize=0;b.Click+=fn;return b;}
+  TrackBar Slider(int y,int min,int max,int value){
+  var t=Add(new TrackBar{Minimum=min,Maximum=max,Value=value,TickStyle=TickStyle.None,LargeChange=10,SmallChange=5,AutoSize=false,AccessibleName=y<500?"Brightness":"Size"},24,y,478,36);
+@@ -654,7 +654,7 @@ class Settings:Form{
+  void RefreshView(){
+  edge.power=light.Value;edge.scale=span.Value;edge.Changed();
+  bright.Text=edge.power+"%";size.Text=edge.scale+"%";
+- glow.BackColor=bar.BackColor=Color.FromArgb(42,54,73);glow.ForeColor=bar.ForeColor=ink;
++ glow.BackColor=bar.BackColor=Color.FromArgb(38,46,40);glow.ForeColor=bar.ForeColor=ink;
+  var chosen=edge.Bars?bar:glow;chosen.BackColor=accent;chosen.ForeColor=bg;
+  custom.Text="Pick";custom.AccessibleName="Custom teammate color";
+  custom.BackColor=edge.tint;custom.ForeColor=edge.tint.R*.299+edge.tint.G*.587+edge.tint.B*.114>140?Color.Black:Color.White;
+@@ -672,15 +672,18 @@ class Settings:Form{
+  case 6:Align();break;case 7:Test();break;case 8:Sample();break;case 10:rotate.Checked=!rotate.Checked;SavePrefs();break;case 9:mapMode.Checked=!mapMode.Checked;edge.debugUntil=clock.ElapsedMilliseconds+20000;break;}}
+  base.WndProc(ref m);}
+  public Settings(bool test){
+- Text="Edge Lights";BackColor=bg;Font=new Font("Segoe UI",17,FontStyle.Regular,GraphicsUnit.Pixel);
++ Text="1up Edge Lights";Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);BackColor=bg;Font=new Font("Segoe UI",17,FontStyle.Regular,GraphicsUnit.Pixel);
+  AutoScaleMode=AutoScaleMode.None;StartPosition=FormStartPosition.CenterScreen;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedSingle;
+  AutoScroll=true;int h=Math.Min(794,Screen.PrimaryScreen.WorkingArea.Height-65);
+  ClientSize=new Size(h<794?550:528,h);Controls.Add(stage);stage.Size=new Size(528,794);
+  if(!test)LoadPrefs();
+- TextAt("Edge Lights  /  Play",28,12,315,43,23,ink);
+- Btn("Test lights",350,12,150,42,delegate{Test();});
+- status=TextAt("Waiting for REMATCH to be in focus",30,56,470,26,17,accent);
+- preview=Add(new Panel{BackColor=Color.FromArgb(30,42,60)},28,96,472,101);
++ var badge=TextAt("1up",28,14,74,44,28,bg);badge.BackColor=accent;badge.TextAlign=ContentAlignment.MiddleCenter;
++ TextAt("Edge Lights",112,10,190,34,25,ink);
++ TextAt("Made by 1up TK",114,44,178,23,16,ink);
++ var contact=TextAt("Discord: TK.comp",295,44,205,23,16,accent);contact.TextAlign=ContentAlignment.MiddleRight;
++ Btn("Test lights",369,9,131,33,delegate{Test();});
++ status=TextAt("Waiting for REMATCH to be in focus",28,68,470,23,15,muted);
++ preview=Add(new Panel{BackColor=Color.FromArgb(25,33,28)},28,96,472,101);
+  preview.Paint+=delegate(object o,PaintEventArgs e){edge.Preview(e.Graphics,preview.Width);
+  using(var brush=new SolidBrush(ink)){e.Graphics.DrawString("Teammate",Font,brush,76,66);e.Graphics.DrawString("Ball carrier",Font,brush,309,66);}};
+  TextAt("Light style",28,207,300,30,19,ink);
+@@ -690,7 +693,7 @@ class Settings:Form{
+  TextAt("Ball carrier color",270,299,220,30,19,ink);
+  ballButton=Btn("",270,336,230,42,delegate{using(var d=new ColorDialog{FullOpen=true,Color=edge.carrierColor})if(d.ShowDialog(this)==DialogResult.OK){edge.carrierColor=d.Color;RefreshView();}});
+  ballButton.AccessibleName="Ball carrier color";
+- Color[] colors={Color.FromArgb(0,240,255),Color.FromArgb(112,255,108),Color.Gold,Color.FromArgb(255,113,184),Color.White};
++ Color[] colors={Color.FromArgb(0,240,255),accent,Color.Gold,Color.FromArgb(255,113,184),Color.White};
+  for(int i=0;i<5;i++){Color c=colors[i];var b=Btn("",28+i*35,338,29,38,delegate{edge.tint=c;RefreshView();});b.BackColor=c;b.AccessibleName=new[]{"Cyan","Green","Yellow","Pink","White"}[i];}
+  custom=Btn("Custom",205,336,53,42,delegate{using(var d=new ColorDialog{FullOpen=true,Color=edge.tint})if(d.ShowDialog(this)==DialogResult.OK){edge.tint=d.Color;RefreshView();}});
+  TextAt("Brightness",28,391,300,30,19,ink);bright=TextAt("",427,391,73,30,18,accent);bright.TextAlign=ContentAlignment.MiddleRight;
+@@ -714,14 +717,14 @@ class Settings:Form{
+  string missing="";string keys="QPWBRMTKFD";for(int i=0;i<10;i++)if(!RegisterHotKey(Handle,i+1,0x4003,keys[i]))missing+=" "+keys[i];
+  if(missing!="")note.Text="Unavailable Ctrl + Alt shortcuts  "+missing;
+  tick.Interval=16;
+- tick.Tick+=delegate{if(selecting)return;try{string s=edge.TickFrame(clock.ElapsedMilliseconds);if(edge.fault!="")s=edge.fault;if(status.Text!=s){status.Text=s;Text="Edge Lights  -  "+s;}tick.Interval=s.StartsWith("Searching")?80:s.StartsWith("Waiting")||s=="Paused"?200:16;}
++ tick.Tick+=delegate{if(selecting)return;try{string s=edge.TickFrame(clock.ElapsedMilliseconds);if(edge.fault!="")s=edge.fault;if(status.Text!=s){status.Text=s;Text="1up Edge Lights  -  "+s;}tick.Interval=s.StartsWith("Searching")?80:s.StartsWith("Waiting")||s=="Paused"?200:16;}
+  catch(Exception){status.Text=edge.StopView("Capture interrupted. Check the game window.");}};tick.Start();};
+  FormClosed+=delegate{tick.Stop();SavePrefs();edge.Dispose();};}
+  [DllImport("user32.dll")]static extern bool RegisterHotKey(IntPtr h,int id,uint mod,uint key);
+  [DllImport("user32.dll")]static extern bool SetProcessDPIAware();
+  [STAThread]static void Main(){SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+  bool first;using(var mutex=new System.Threading.Mutex(true,"Local\\EdgeLights_Rematch",out first)){
+- if(!first){MessageBox.Show("Edge Lights is already open. Select it on the taskbar.");return;}
++ if(!first){MessageBox.Show("1up Edge Lights is already open. Select it on the taskbar.");return;}
+  Application.Run(new Settings(false));}}
+ }
+ 
+@@ -737,3 +740,4 @@ class Settings:Form{
+ 
+ 
+ 
++
+

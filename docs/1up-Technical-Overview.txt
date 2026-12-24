@@ -1,0 +1,76 @@
+1up Edge Lights | Technical overview for administrators
+Made by 1up TK
+Discord: TK.comp
+
+SUMMARY
+
+1up Edge Lights is a Windows accessibility overlay for a player who has difficulty distinguishing small, closely grouped minimap markers. It automatically interprets visible REMATCH minimap pixels and presents teammate direction, approximate proximity and likely ball possession as colored lights along the screen edges. It runs as a separate C# Windows Forms application. The player still makes decisions and controls every action.
+
+The app performs real-time visual analysis. It can reduce the need to look away from play and make teammate positions easier to notice. Administrators should consider that assistance when deciding whether to allow it.
+
+WHAT THE APP READS
+
+1. Window information. The app checks the foreground window title, client size, screen position and process ID using Windows APIs. The ID check excludes its own windows. Automatic selection recognizes certain REMATCH window titles. A shortcut can bind another foreground window. The app does not authenticate the game executable.
+
+2. Automatic calibration. When locating the minimap, the app reads a square in the lower-right corner of the selected window. Each side measures 75% of the client area's height. It searches for a circular boundary and checks successive readings before accepting a location. It can repeat the search if the map moves or tracking becomes unreliable.
+
+3. Normal tracking. Graphics.CopyFromScreen reads the visible pixels in a smaller rectangle around the minimap. The app targets a new sample about every 66 milliseconds, or roughly 15 samples per second. Timing varies with system load. It resizes the crop to 320 by 320 pixels for analysis.
+
+4. Manual calibration. Ctrl + Alt + M takes a still of the selected window's full client area in memory. The user selects the center and rim of the minimap. The ordinary tracking loop then returns to the selected region. Because capture reads screen pixels, visible content from other windows overlapping the region may be included. The app pauses normal capture when the selected window loses focus.
+
+WHAT THE APP CALCULATES
+
+- Team color from the player's central triangle, using repeated color samples.
+- Possible teammate dots and edge arrows from color, size, shape and position. The app does not know player names or permanent game IDs.
+- Camera direction from the visible minimap cone. It can hold the previous direction briefly, then switch to labeled map-relative directions when uncertain. Users can force map directions or reverse camera-relative lights by 180 degrees. The reviewed build defaults to reversal unless preferences override it.
+- Relative proximity from a marker's distance from the center. A brighter light generally means a closer teammate. The minimap cannot communicate the exact distance of a player beyond its rim.
+- Likely ball possession from the yellow ring, the colors inside it and previous marker locations. The app assigns the suspected carrier a separate light color. A loose ball or opponent is supposed to be excluded, but classification can be wrong.
+- Continuity by matching nearby detections between samples. The screen may continue to show a recent position during an interruption. Established tracks can be held for up to 18 missed samples before fading under some conditions. At the target rate that is about 1.2 seconds. A missing map can clear tracks sooner. A held marker can be out of date.
+
+WHAT THE USER SEES
+
+The app draws a transparent, click-through, topmost Windows window using UpdateLayeredWindow. Users can choose a soft glow or solid bars, independent colors for teammates and the likely ball carrier, brightness, size, and fixed or moving positions. Fixed mode uses eight directions and can separate multiple markers in one direction. The debug preview shows the captured map and detection status. The app does not draw inside the game's renderer.
+
+The reviewed build does not request exclusion from screen capture. Full-display sharing can include the lights. Game-window-only capture can omit the separate overlay. Confirm what viewers actually see with Ctrl + Alt + T before play.
+
+FILES AND SYSTEM ACCESS
+
+The game supplies the information indirectly by displaying it. The app has no code path to open, patch, scan or replace REMATCH installation files, configuration files, saves or game assets. It does not need a game installation path. Windows loads the program and its framework dependencies, and the app reads its own executable icon.
+
+The production app explicitly creates a local settings directory and reads and writes one preferences file at
+
+%LOCALAPPDATA%\EdgeLights\settings.txt
+
+This file stores colors, brightness, size, visual style, fixed-position mode, calibration values, map mode and direction reversal. Preferences save automatically and on exit. The app does not write captured frames, movement histories or match recordings to disk. Closing the app stops capture and removes the overlay. To remove its saved preferences, close the app and delete the settings file. Other versions sharing this path will also lose those preferences.
+
+The source includes no game-process memory reads or writes, code injection, game rendering hooks, packet inspection, network client, telemetry, simulated inputs, aim or movement automation, anti-cheat bypass, driver installation, startup registration or background service. The Discord handle is displayed as text. The app registers specific global shortcuts through RegisterHotKey. It does not record general typing. A local named mutex prevents duplicate instances.
+
+The program consumes CPU, memory and graphics resources for capture and drawing. Performance impact varies. The source review does not establish zero performance impact or guarantee compatibility with a particular anti-cheat system.
+
+CONTROLS
+
+Hold Ctrl + Alt and press one key.
+
+Q  Quit
+P  Pause or resume
+W  Change indicator size
+B  Switch between soft glow and solid bar
+R  Select the foreground window and show the map preview
+M  Capture the selected client area for manual alignment
+T  Show test lights for eight seconds
+K  Resample the center triangle and show the preview
+F  Toggle map-relative directions
+D  Reverse camera-relative lights by 180 degrees
+
+SCOPE OF VERIFICATION
+
+Reviewed executable  1upEdgeLights.exe
+Size  50,176 bytes
+SHA-256  35A1473E701906BFEFD5CF721337AD5993C4B5254F99B720F4267E359A127065
+
+Reviewed source  1upEdgeLights.cs
+SHA-256  556FD5EC32737A3C8C0E271BEF591C19EF1DA5319BE7879B8028B7698420ECFC
+
+The review package provides the source, build inputs, checks, test harness and instructions. A local rebuild matched the release outside the compiler timestamp and module ID fields. The development tests and build scripts are separate from the distributed application. They create test and build artifacts. The production EXE does not launch those scripts or require a recording.
+
+The tests checked rendering and internal consistency. They do not prove that every light identifies a real teammate, that a match is always tracked correctly, or that the software is authorized for competition. The appropriate game or tournament administrator should decide whether live minimap analysis, possession highlighting and brief position retention are permitted.
